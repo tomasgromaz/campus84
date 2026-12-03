@@ -1151,22 +1151,34 @@ function guessMat(text){
   return sc.length&&(sc.length===1||sc[0].hit>sc[1].hit)?sc[0].m.id:"";
 }
 function parseText(txt){
-  var lines=txt.replace(/\r/g,"").split("\n").map(function(l){return l.normalize("NFC").replace(/[\t\u00a0]+/g," ").replace(/^["']+|["']+$/g,"").trim()}).filter(Boolean).slice(0,600);
+  var raw=txt.replace(/\r/g,"").split("\n").map(function(l){return l.normalize("NFC").replace(/\u00a0/g," ").replace(/^["'\s]+|["'\s]+$/g,"")}).filter(function(l){return l&&!/impres[oa]|emitid[oa]|emisi[oó]n|generad[oa] el|nacimiento|\bp[aá]g(ina|\.)?\s*\d/i.test(l)}).slice(0,600);
+  var lines=raw.map(function(l){return l.replace(/\t+/g," ").replace(/ {2,}/g," ")});
   var info=lines.map(scanLine),out=[],last=null;
   for(var i=0;i<lines.length;i++){
     var x=info[i];
     if(!x.ds.length){if(x.title)last={t:x.title,h:x.tm.length?x.tm[0].hora:""};continue}
     var title=x.title,hora=x.tm.length?x.tm[0].hora:"",ctx=lines[i],j=i+1;
     if(!title&&last){title=last.t;ctx=last.t+" "+ctx;if(!hora)hora=last.h}
+    var nota="";
+    if(title&&last&&raw[i].indexOf("\t")>=0&&!guessMat(title)&&guessMat(last.t)){nota=title.slice(0,200);title=last.t;ctx=last.t+" "+ctx}   /* celda de materia partida en dos renglones, encima de la fecha */
     for(var k=0;k<2&&j<lines.length;k++){
       var y=info[j];
       if(y.ds.length)break;
-      if(!y.title&&y.tm.length&&!hora){hora=y.tm[0].hora;j++}
+      if(title&&!y.tm.length&&/^(?:[IVX]{1,4}|\d)$/.test(y.title)){title+=" "+y.title;j++}   /* número de materia que quedó en el renglón de abajo */
+      else if(!y.title&&y.tm.length&&!hora){hora=y.tm[0].hora;j++}
       else if(y.title&&!title){title=y.title;ctx+=" "+y.title;if(!hora&&y.tm.length)hora=y.tm[0].hora;j++}
       else break;
     }
+    if(j===i+1&&raw[i].indexOf("\t")>=0){
+      /* fila de tabla: la celda que parece una materia es el título; las demás (tribunal, aula…) van a la nota */
+      var ct=raw[i].split(/\t+/).map(function(c){return scanLine(c.trim()).title}).filter(Boolean);
+      if(ct.length>=2){
+        var pick=ct.filter(function(c){return guessMat(c)})[0]||ct.slice().sort(function(a,b){return b.length-a.length})[0];
+        title=pick;nota=ct.filter(function(c){return c!==pick}).join(" · ").slice(0,200);
+      }
+    }
     i=j-1;last=null;
-    x.ds.forEach(function(d){out.push({titulo:title,fecha:d.fecha,hora:hora,nota:"",ctx:ctx})});
+    x.ds.forEach(function(d){out.push({titulo:title,fecha:d.fecha,hora:hora,nota:nota,ctx:ctx})});
   }
   return out;
 }
@@ -1203,7 +1215,7 @@ function impSheet(){
   var r=imp.res,h='<div class="sheet-h"><h2>Importar fechas</h2>'+closeBtn+'</div>'+
     '<p class="msg">Pegá el listado de mesas de examen, parciales o entregas (de ETNA, de un mail o de un chat) o elegí un archivo. Yo detecto las fechas y las horas.</p>'+
     '<label>Texto<textarea id="im_t" rows="6" placeholder="Ej:&#10;Didáctica – 10/12/2026 18:00&#10;Anatomía: martes 15 de diciembre, 9 hs">'+esc(imp.txt)+'</textarea></label>'+
-    '<label class="btn ghost filebtn">Elegir archivo (.ics, .csv, .txt)<input type="file" id="im_f" hidden accept=".ics,.csv,.txt,text/calendar,text/csv,text/plain"></label>'+
+    '<label class="btn ghost filebtn">Elegir archivo (PDF, .ics, .csv, .txt)<input type="file" id="im_f" hidden accept=".pdf,application/pdf,.ics,.csv,.txt,text/calendar,text/csv,text/plain"></label>'+
     '<div class="row2"><label>Tipo<select id="im_tipo"><option value="auto"'+(imp.tipo==="auto"?" selected":"")+'>Detectar</option>'+TIPOS.map(function(x){return '<option'+(imp.tipo===x?" selected":"")+'>'+x+'</option>'}).join("")+'</select></label>'+
     '<label>Materia<select id="im_mat"><option value="auto"'+(imp.mat==="auto"?" selected":"")+'>Detectar</option><option value=""'+(imp.mat===""?" selected":"")+'>Sin materia</option>'+
       S.materias.map(function(m){return '<option value="'+m.id+'"'+(imp.mat===m.id?" selected":"")+'>'+esc(m.nombre)+'</option>'}).join("")+'</select></label></div>'+
@@ -1226,9 +1238,65 @@ function impCount(){
   var n=document.querySelectorAll(".im_c:checked").length,b=$("#im_go");
   if(b){b.textContent=n?"Agregar "+n+" a la agenda":"Elegí al menos una";b.disabled=!n}
 }
+/* PDF: el lector (pdf.js) viaja en la app, se carga recién al elegir un PDF y todo se lee en el dispositivo */
+var PDFLIB=null;
+function pdfLib(){
+  if(!PDFLIB){
+    PDFLIB=import("./pdf.min.mjs").then(function(m){m.GlobalWorkerOptions.workerSrc=new URL("./pdf.worker.min.mjs",document.baseURI).href;return m});
+    PDFLIB.catch(function(){PDFLIB=null});
+  }
+  return PDFLIB;
+}
+/* junta los trozos de texto del PDF en renglones (por altura) y separa las columnas de una tabla con tabulaciones */
+function pdfLines(items){
+  var a=items.filter(function(i){return i.str&&i.str.trim()!==""}).map(function(i){
+    return {s:i.str,x:i.transform[4],y:i.transform[5],w:i.width||0,h:Math.abs(i.height||i.transform[3])||10};
+  }).sort(function(p,q){return q.y-p.y}),rows=[];
+  a.forEach(function(i){
+    var r=rows.length?rows[rows.length-1]:null;
+    if(r&&Math.abs(r.y-i.y)<=Math.max(1.5,Math.min(r.h,i.h)*0.45)){r.it.push(i);if(i.h>r.h)r.h=i.h}else rows.push({y:i.y,h:i.h,it:[i]});
+  });
+  return rows.map(function(r){
+    var s="",prev=null;
+    r.it.sort(function(p,q){return p.x-q.x}).forEach(function(i){
+      if(prev){
+        var gap=i.x-(prev.x+prev.w);
+        if(gap>r.h*0.6)s+="\t";else if(gap>r.h*0.12&&!/\s$/.test(s)&&!/^\s/.test(i.s))s+=" ";
+      }
+      s+=i.s;prev=i;
+    });
+    return s.replace(/[ ]+\t/g,"\t").trim();
+  }).filter(Boolean).join("\n");
+}
+function pdfText(f){
+  return pdfLib().then(function(lib){
+    return f.arrayBuffer().then(function(buf){
+      return lib.getDocument({data:new Uint8Array(buf),isEvalSupported:false,verbosity:0}).promise;
+    }).then(function(doc){
+      var out=[],n=Math.min(doc.numPages,40),p=Promise.resolve();
+      for(var k=1;k<=n;k++)(function(k){
+        p=p.then(function(){return doc.getPage(k)}).then(function(pg){return pg.getTextContent()}).then(function(tc){out.push(pdfLines(tc.items))});
+      })(k);
+      return p.then(function(){try{doc.destroy()}catch(e){}return out.join("\n")});
+    });
+  },function(){var e=new Error("load");e.name="LoadError";throw e});
+}
 function impRead(f){
   if(!f)return;
   var done=function(t){imp.txt=String(t).slice(0,300000);imp.res=impScan(imp.txt);impSheet()};
+  if(/\.pdf$/i.test(f.name||"")||f.type==="application/pdf"){
+    toast("Leyendo el PDF…");
+    pdfText(f).then(function(t){
+      if(!t.trim())return fe("Este PDF no tiene texto (parece una imagen escaneada). Abrilo en Archivos, mantené apretado el texto, copialo y pegalo acá.");
+      done(t);
+    }).catch(function(e){
+      var n=e&&e.name;
+      fe(n==="LoadError"?"No pude cargar el lector de PDF. Se descarga la primera vez, así que conectate a internet y probá de nuevo.":
+         n==="PasswordException"?"Este PDF tiene clave. Sacásela y probá de nuevo.":
+         "No pude leer ese PDF. Probá pegando el texto.");
+    });
+    return;
+  }
   try{
     if(f.text)f.text().then(done,function(){fe("No pude leer ese archivo.")});
     else{var fr=new FileReader();fr.onload=function(){done(fr.result)};fr.onerror=function(){fe("No pude leer ese archivo.")};fr.readAsText(f)}

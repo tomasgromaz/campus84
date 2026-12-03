@@ -6,7 +6,7 @@ Funciona sin cuenta (los datos quedan en el teléfono) y, opcionalmente, con una
 
 ## Archivos
 
-`index.html`, `manifest.webmanifest`, `sw.js` y los seis íconos (`icon-180.png`, `icon-192.png`, `icon-512.png` y sus versiones `-dark`) → se suben a GitHub Pages.
+`index.html`, `manifest.webmanifest`, `sw.js`, los seis íconos (`icon-180.png`, `icon-192.png`, `icon-512.png` y sus versiones `-dark`) y el lector de PDF (`pdf.min.mjs`, `pdf.worker.min.mjs`, más `pdfjs-LICENSE.txt`) → se suben todos a GitHub Pages, juntos en la misma carpeta.
 `firestore.rules` → son las reglas de la base de datos (ya cargadas en Firebase; es solo una copia por si hace falta volver a pegarlas).
 
 ## Publicarla en GitHub Pages (desde el celular)
@@ -53,6 +53,8 @@ En **Campus → Avisos en el Calendario** elegís qué mandar (eventos de la age
 ## Importar fechas (mesas de examen, parciales, entregas)
 
 En **Agenda → Importar** (o en Campus) pegás el listado que tengas (de ETNA, de un mail, de un chat) o elegís un archivo `.ics`, `.csv` o `.txt`. La app detecta fechas y horas (`10/12/2026`, `10 de diciembre`, `2026-12-10`, `18:30`, `18 hs`…), adivina la materia por el nombre y te muestra una vista previa para destildar lo que no quieras. Las fechas que ya están en tu agenda aparecen marcadas y no se agregan de nuevo. Si tenés una captura de pantalla, mantené apretado el texto en la imagen, copialo y pegalo.
+
+**PDF:** en «Elegir archivo» también podés elegir un PDF (por ejemplo, el de las mesas de examen). Se lee en tu teléfono con PDF.js (Mozilla, licencia Apache 2.0): el archivo no se sube a ningún lado. La primera vez descarga el lector (unos 1,8 MB) y después queda guardado y funciona sin conexión. Si el PDF es una foto o un escaneo (sin texto), la app te avisa: en ese caso abrilo en Archivos, copiá el texto y pegalo. En las tablas, la columna de la materia pasa a ser el título y el resto (tribunal, aula…) queda en la nota.
 
 ## Actualizar
 
